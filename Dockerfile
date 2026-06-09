@@ -1,12 +1,18 @@
-FROM eclipse-temurin:23-jdk-alpine
+FROM maven:3.9.9-eclipse-temurin-21 AS build
+
+WORKDIR /workspace
+
+COPY yugo-commons yugo-commons
+RUN mvn -q -f yugo-commons/pom.xml -DskipTests install
+COPY yugo-routing yugo-routing
+RUN mvn -q -f yugo-routing/pom.xml -DskipTests package
+
+FROM eclipse-temurin:21-jre-alpine
 
 WORKDIR /app
 
-COPY target/*.jar ./app.jar
-
-ENV JAVA_OPTS=""
-ENV SPRING_CONFIG_LOCATION=classpath:/application.properties
+COPY --from=build /workspace/yugo-routing/target/*.jar /app/app.jar
 
 EXPOSE 8085
 
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]
