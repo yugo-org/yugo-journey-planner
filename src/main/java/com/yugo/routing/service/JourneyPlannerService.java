@@ -1,5 +1,6 @@
 package com.yugo.routing.service;
 
+import com.yugo.routing.exception.NoRouteFoundException;
 import com.yugo.routing.model.enums.EdgeType;
 import com.yugo.routing.model.enums.EtaTier;
 import com.yugo.routing.model.graph.RouteEdge;
@@ -9,6 +10,7 @@ import com.yugo.routing.model.journey.Journey;
 import com.yugo.routing.model.journey.JourneyLeg;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jgrapht.Graph;
 import org.jgrapht.GraphPath;
 import org.jgrapht.alg.shortestpath.AStarShortestPath;
 import org.springframework.stereotype.Service;
@@ -32,7 +34,7 @@ public class JourneyPlannerService {
     public List<Journey> findJourneys(UUID originStopId, UUID destStopId,
                                       LocalDateTime departureTime, String userRole) {
 
-        DirectedWeightedGraph<RouteStopNode, RouteEdge> graph = graphService.getGraph();
+        Graph<RouteStopNode, RouteEdge> graph = graphService.getGraph();
         List<RouteStopNode> origins      = graphService.getNodesForStop(originStopId);
         List<RouteStopNode> destinations = graphService.getNodesForStop(destStopId);
 
@@ -87,7 +89,7 @@ public class JourneyPlannerService {
     }
 
     private Journey buildJourney(List<RouteEdge> edgePath,
-                                 DirectedWeightedGraph<RouteStopNode, RouteEdge> graph,
+                                 Graph<RouteStopNode, RouteEdge> graph,
                                  LocalDateTime departureTime, String userRole) {
         List<JourneyLeg> legs = new ArrayList<>();
         int totalTime    = 0;

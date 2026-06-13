@@ -5,6 +5,7 @@ import com.yugo.routing.dto.response.JourneyResponseDTO;
 import com.yugo.routing.model.journey.Journey;
 import com.yugo.routing.service.GraphService;
 import com.yugo.routing.service.JourneyPlannerService;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
