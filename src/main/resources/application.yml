@@ -1,0 +1,48 @@
+server:
+  port: 8085
+
+spring:
+  application:
+    name: yugo-routing
+  datasource:
+    # Same yugodb database, yugo_routing schema ? matches all other services
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/yugodb?currentSchema=yugo_routing,public}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        default_schema: yugo_routing
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://${EUREKA_USER:eureka}:${EUREKA_PASSWORD:password}@${EUREKA_HOST:yugo-eureka}:8761/eureka/
+  instance:
+    prefer-ip-address: true
+
+yugo:
+  jwt:
+    secret: ${JWT_SECRET}
+  routing:
+    max-transfers: 2
+    max-results: 5
+    walk:
+      speed-mps: 1.2
+    transfer:
+      penalty-seconds: 300
+    default:
+      speed-kmh: 15.0
+    peak:
+      morning-start: 7
+      morning-end: 10
+      evening-start: 17
+      evening-end: 20
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
