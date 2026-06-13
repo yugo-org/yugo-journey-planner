@@ -1,0 +1,157 @@
+package com.yugo.routing.service;
+
+import com.yugo.routing.model.enums.EdgeType;
+import com.yugo.routing.model.enums.EtaTier;
+import com.yugo.routing.model.graph.RouteEdge;
+import com.yugo.routing.model.graph.RouteStopNode;
+import com.yugo.routing.model.journey.EtaResult;
+import com.yugo.routing.model.journey.Journey;
+import com.yugo.routing.model.journey.JourneyLeg;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.jgrapht.GraphPath;
+import org.jgrapht.alg.shortestpath.AStarShortestPath;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@Slf4j
+@RequiredArgsConstructor
+public class JourneyPlannerService {
+
+    private final GraphService graphService;
+    private final EtaEstimatorService etaEstimator;
+    private final FareCalculatorService fareCalculator;
+    private final JourneyRankerService ranker;
+    private final RoutingProperties props;
+
+    public List<Journey> findJourneys(UUID originStopId, UUID destStopId,
+                                      LocalDateTime departureTime, String userRole) {
+
+        DirectedWeightedGraph<RouteStopNode, RouteEdge> graph = graphService.getGraph();
+        List<RouteStopNode> origins      = graphService.getNodesForStop(originStopId);
+        List<RouteStopNode> destinations = graphService.getNodesForStop(destStopId);
+
+        if (origins.isEmpty() || destinations.isEmpty()) {
+            throw new NoRouteFoundException("Stop not found in graph");
+        }
+
+        // Destination centroid for A* heuristic
+        double destLat = destinations.stream().mapToDouble(RouteStopNode::getLat).average().orElse(0);
+        double destLon = destinations.stream().mapToDouble(RouteStopNode::getLon).average().orElse(0);
+        RouteStopNode destCentroid = new RouteStopNode(null, destStopId, "", "", destLat, destLon, 0);
+
+        // Capture config as local final vars — required for lambda capture
+        final double defaultSpeedMs = props.getDefault().getSpeedKmh() / 3.6;
+
+        List<List<RouteEdge>> rawPaths = new ArrayList<>();
+
+        for (RouteStopNode origin : origins) {
+            AStarShortestPath<RouteStopNode, RouteEdge> aStar =
+                    new AStarShortestPath<>(graph,
+                            // Admissible heuristic: straight-line distance / max speed
+                            (node, ignored) -> node.distanceTo(destCentroid) / defaultSpeedMs
+                    );
+
+            for (RouteStopNode dest : destinations) {
+                try {
+                    GraphPath<RouteStopNode, RouteEdge> path = aStar.getPath(origin, dest);
+                    if (path != null) rawPaths.add(path.getEdgeList());
+                } catch (Exception e) {
+                    log.debug("No path: {} → {}", origin.getStopName(), dest.getStopName());
+                }
+            }
+        }
+
+        if (rawPaths.isEmpty()) {
+            throw new NoRouteFoundException("No journey found between these stops");
+        }
+
+        List<Journey> journeys = rawPaths.stream()
+                .map(path -> buildJourney(path, graph, departureTime, userRole))
+                .filter(j -> j.getNumTransfers() <= props.getMaxTransfers())
+                .distinct() // deduplicate identical paths from multi-origin A* runs
+                .toList();
+
+        if (journeys.isEmpty()) {
+            throw new NoRouteFoundException("All paths exceed max transfers");
+        }
+
+        return ranker.rank(journeys).stream()
+                .limit(props.getMaxResults())
+                .toList();
+    }
+
+    private Journey buildJourney(List<RouteEdge> edgePath,
+                                 DirectedWeightedGraph<RouteStopNode, RouteEdge> graph,
+                                 LocalDateTime departureTime, String userRole) {
+        List<JourneyLeg> legs = new ArrayList<>();
+        int totalTime    = 0;
+        int totalFare    = 0;
+        int numTransfers = 0;
+        double totalWalk = 0;
+        EtaTier worstTier = EtaTier.ML; // start at best, degrade as legs are processed
+
+        for (RouteEdge edge : edgePath) {
+            RouteStopNode from = graph.getEdgeSource(edge);
+            RouteStopNode to   = graph.getEdgeTarget(edge);
+
+            switch (edge.getType()) {
+                case RIDE -> {
+                    double distKm = from.distanceTo(to) / 1000.0;
+                    EtaResult eta  = etaEstimator.estimate(
+                            from.getRouteId(), from.getStopId(), to.getStopId(), departureTime, distKm);
+                    int fare = fareCalculator.calculate(
+                            from.getRouteId(), from.getStopId(), to.getStopId(), userRole);
+
+                    legs.add(JourneyLeg.builder()
+                            .type(EdgeType.RIDE)
+                            .routeId(from.getRouteId())
+                            .routeName(from.getRouteCode())
+                            .boardStopId(from.getStopId())
+                            .boardStopName(from.getStopName())
+                            .alightStopId(to.getStopId())
+                            .alightStopName(to.getStopName())
+                            .etaSeconds(eta.getSeconds())
+                            .fareNpr(fare)
+                            .etaTier(eta.getTier())
+                            .build());
+
+                    totalTime += eta.getSeconds();
+                    totalFare += fare;
+                    worstTier  = EtaResult.worstOf(worstTier, eta.getTier());
+                }
+                case TRANSFER -> {
+                    int wait = props.getTransfer().getPenaltySeconds();
+                    legs.add(JourneyLeg.builder().type(EdgeType.TRANSFER).waitSeconds(wait).build());
+                    totalTime += wait;
+                    numTransfers++;
+                }
+                case WALK -> {
+                    int walkSec = (int) edge.getBaseCostSeconds();
+                    double walkM = walkSec * props.getWalk().getSpeedMps();
+                    legs.add(JourneyLeg.builder()
+                            .type(EdgeType.WALK)
+                            .walkSeconds(walkSec)
+                            .walkMeters(walkM)
+                            .build());
+                    totalTime += walkSec;
+                    totalWalk += walkM;
+                }
+            }
+        }
+
+        return Journey.builder()
+                .legs(legs)
+                .totalTimeSeconds(totalTime)
+                .totalFareNpr(totalFare)
+                .numTransfers(numTransfers)
+                .totalWalkMeters(totalWalk)
+                .confidence(worstTier)
+                .build();
+    }
+}
