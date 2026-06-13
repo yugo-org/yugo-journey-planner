@@ -15,6 +15,13 @@ spring:
     properties:
       hibernate:
         default_schema: yugo_routing
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    default-schema: yugo_routing
+    schemas: yugo_routing
+    table: flyway_schema_history
+    baseline-on-migrate: false
 
 eureka:
   client:
