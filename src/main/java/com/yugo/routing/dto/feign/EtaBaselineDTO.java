@@ -5,7 +5,7 @@ import lombok.Data;
 import java.util.UUID;
 
 @Data
-public class EtaBaselineDTo {
+public class EtaBaselineDTO {
     private UUID routeId;
     private UUID fromStopId;
     private UUID toStopId;
