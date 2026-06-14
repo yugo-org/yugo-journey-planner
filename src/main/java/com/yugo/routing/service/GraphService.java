@@ -2,13 +2,16 @@ package com.yugo.routing.service;
 
 import com.yugo.routing.client.RouteServiceClient;
 import com.yugo.routing.dto.feign.RouteStopDetailDTO;
-import com.yugo.routing.dto.feign.WalkingTransferDTO;
+import com.yugo.routing.model.StopWalkTransfer;
 import com.yugo.routing.model.enums.EdgeType;
 import com.yugo.routing.model.graph.RouteEdge;
 import com.yugo.routing.model.graph.RouteStopNode;
+import com.yugo.routing.exception.GraphNotReadyException;
+import com.yugo.routing.repository.StopWalkTransferRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.jgrapht.graph.DefaultDirectedWeightedGraph;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -20,8 +23,9 @@ import java.util.stream.Collectors;
 public class GraphService {
 
     private final RouteServiceClient routeClient;
+    private final StopWalkTransferRepository walkRepo;
 
-    private volatile DirectedWeightedGraph<RouteStopNode, RouteEdge> graph;
+    private volatile DefaultDirectedWeightedGraph<RouteStopNode, RouteEdge> graph;
     private volatile Map<UUID, List<RouteStopNode>> stopToNodes;
     private volatile boolean ready = false;
 
@@ -29,8 +33,8 @@ public class GraphService {
     public void buildGraph() {
         log.info("Building route graph...");
         try {
-            DirectedWeightedGraph<RouteStopNode, RouteEdge> g =
-                    new DirectedWeightedGraph<>(RouteEdge.class);
+            DefaultDirectedWeightedGraph<RouteStopNode, RouteEdge> g =
+                    new DefaultDirectedWeightedGraph<>(RouteEdge.class);
             Map<UUID, List<RouteStopNode>> index = new HashMap<>();
 
             // 1. Load all route-stop pairs, group by route, sort by sequence
@@ -79,9 +83,9 @@ public class GraphService {
                 }
             }
 
-            // 4. WALK edges — from yugo-route walking transfer table
-            List<WalkingTransferDTO> walks = routeClient.getWalkingTransfers();
-            for (WalkingTransferDTO walk : walks) {
+            // 4. WALK edges — from yugo_routing.stop_walk_transfers (local DB, admin-populated)
+            List<StopWalkTransfer> walks = walkRepo.findAll();
+            for (StopWalkTransfer walk : walks) {
                 List<RouteStopNode> fromNodes = index.getOrDefault(walk.getFromStopId(), List.of());
                 List<RouteStopNode> toNodes   = index.getOrDefault(walk.getToStopId(), List.of());
                 for (RouteStopNode from : fromNodes) {
@@ -111,7 +115,7 @@ public class GraphService {
         buildGraph();
     }
 
-    public DirectedWeightedGraph<RouteStopNode, RouteEdge> getGraph() {
+    public DefaultDirectedWeightedGraph<RouteStopNode, RouteEdge> getGraph() {
         if (!ready) throw new GraphNotReadyException("Graph is not ready yet");
         return graph;
     }

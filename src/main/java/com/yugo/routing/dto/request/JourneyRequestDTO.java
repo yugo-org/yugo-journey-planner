@@ -1,7 +1,7 @@
 package com.yugo.routing.dto.request;
 
+import jakarta.validation.constraints.NotNull;
 import lombok.Data;
-import org.antlr.v4.runtime.misc.NotNull;
 
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -18,8 +18,7 @@ public class JourneyRequestDTO {
     @NotNull
     private LocalDateTime departureTime;
 
-    @NotNull
-    private String userRole;  // REGULAR, STUDENT, ELDERLY — used for fare discount
+    private String userRole = "REGULAR";  // REGULAR, STUDENT, ELDERLY — fare discount
 
     private int maxTransfers = 2;
 }

@@ -17,8 +17,16 @@ public class FareCalculatorService {
 
     public int calculate(UUID routeId, UUID fromStopId, UUID toStopId, String userRole) {
         try {
-            FareResponseDTO resp = routeClient.calculateFare(routeId, fromStopId, toStopId, userRole);
-            return resp != null ? resp.getFareNpr() : 0;
+            // Map routing role names to yugo-route UserType enum values
+            String userType = switch (userRole == null ? "REGULAR" : userRole.toUpperCase()) {
+                case "ELDERLY" -> "SENIOR";
+                case "STUDENT" -> "STUDENT";
+                case "DISABLED" -> "DISABLED";
+                default -> "REGULAR";
+            };
+            FareResponseDTO resp = routeClient.calculateFare(routeId, fromStopId, toStopId, userType);
+            return resp != null && resp.getFinalFare() != null
+                    ? resp.getFinalFare().intValue() : 0;
         } catch (Exception e) {
             log.warn("Fare lookup failed for route {}: {}", routeId, e.getMessage());
             return 0; // fare unknown — don't fail the journey

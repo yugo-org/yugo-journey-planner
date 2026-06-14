@@ -13,7 +13,7 @@ import java.util.UUID;
 @FeignClient(name = "yugo-tracking")
 public interface TrackingServiceClient {
 
-    @GetMapping("/api/tracking/segment/stats")
+    @GetMapping("/api/v1/tracking/segment/stats")
     Optional<SegmentStatsDTO> getSegmentStats(
             @RequestParam UUID routeId,
             @RequestParam UUID fromStopId,

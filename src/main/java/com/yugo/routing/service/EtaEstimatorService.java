@@ -2,11 +2,14 @@ package com.yugo.routing.service;
 
 import com.yugo.routing.client.MlServiceClient;
 import com.yugo.routing.client.TrackingServiceClient;
+import com.yugo.routing.config.RoutingProperties;
 import com.yugo.routing.dto.feign.SegmentStatsDTO;
 import com.yugo.routing.dto.request.MlEtaRequestDTO;
 import com.yugo.routing.dto.response.MlEtaResponseDTO;
+import com.yugo.routing.model.RouteSegmentBaseline;
 import com.yugo.routing.model.enums.EtaTier;
 import com.yugo.routing.model.journey.EtaResult;
+import com.yugo.routing.repository.BaselineRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,6 +20,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
