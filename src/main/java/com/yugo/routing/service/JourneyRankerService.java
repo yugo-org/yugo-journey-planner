@@ -72,6 +72,7 @@ public class JourneyRankerService {
         m.put("total_walk_meters", j.getTotalWalkMeters());
         m.put("total_fare_npr", j.getTotalFareNpr());
         m.put("confidence_tier", j.getConfidence() != null ? j.getConfidence().ordinal() : 4);
+        m.put("departure_wait_sec", 0);
         m.put("num_legs", j.getLegs() != null ? j.getLegs().size() : 0);
         return m;
     }
