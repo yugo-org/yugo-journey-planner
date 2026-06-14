@@ -4,6 +4,8 @@ server:
 spring:
   application:
     name: yugo-routing
+  autoconfigure:
+    exclude: org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
   datasource:
     # Same yugodb database, yugo_routing schema ? matches all other services
     url: ${DB_URL:jdbc:postgresql://localhost:5432/yugodb?currentSchema=yugo_routing,public}

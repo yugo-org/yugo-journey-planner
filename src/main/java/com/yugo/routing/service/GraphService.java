@@ -12,6 +12,8 @@ import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.jgrapht.graph.DefaultDirectedWeightedGraph;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.util.*;
@@ -20,6 +22,7 @@ import java.util.stream.Collectors;
 @Service
 @Slf4j
 @RequiredArgsConstructor
+@EnableScheduling
 public class GraphService {
 
     private final RouteServiceClient routeClient;
@@ -113,6 +116,14 @@ public class GraphService {
         log.info("Rebuilding graph on demand...");
         ready = false;
         buildGraph();
+    }
+
+    @Scheduled(fixedDelay = 30_000)
+    public void retryIfNotReady() {
+        if (!ready) {
+            log.info("Graph not ready — retrying build (yugo-route may not have been in Eureka at startup)");
+            buildGraph();
+        }
     }
 
     public DefaultDirectedWeightedGraph<RouteStopNode, RouteEdge> getGraph() {
