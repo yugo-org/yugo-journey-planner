@@ -16,7 +16,7 @@ import java.util.List;
 import java.util.Map;
 
 @RestController
-@RequestMapping("/api/routing")
+@RequestMapping("/api/v1/routing")
 @RequiredArgsConstructor
 @Slf4j
 public class RoutingController {
