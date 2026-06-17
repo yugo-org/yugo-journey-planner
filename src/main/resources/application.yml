@@ -57,3 +57,10 @@ management:
     web:
       exposure:
         include: health,info
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+    enabled: true
+  swagger-ui:
+    path: /docs
+    enabled: true
