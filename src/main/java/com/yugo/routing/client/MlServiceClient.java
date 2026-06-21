@@ -4,7 +4,6 @@ import com.yugo.routing.dto.request.MlEtaRequestDTO;
 import com.yugo.routing.dto.response.MlEtaResponseDTO;
 import com.yugo.routing.dto.response.MlRankResponseDTO;
 import org.springframework.cloud.openfeign.FeignClient;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -16,8 +15,9 @@ import java.util.Map;
 @FeignClient(name = "yugo-ml", url = "${yugo.ml.url:http://yugo-ml:8088}")
 public interface MlServiceClient {
 
+    // Return Map not ResponseEntity<Void> — Feign throws decoding Void when body is non-empty
     @GetMapping("/health")
-    ResponseEntity<Void> healthCheck();
+    Map<String, Object> healthCheck();
 
     @PostMapping("/predict/eta")
     MlEtaResponseDTO predictEta(@RequestBody MlEtaRequestDTO request);

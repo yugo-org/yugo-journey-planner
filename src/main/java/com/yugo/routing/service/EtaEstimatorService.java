@@ -13,7 +13,6 @@ import com.yugo.routing.repository.BaselineRepository;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.ResponseEntity;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -64,8 +63,8 @@ public class EtaEstimatorService {
         // Tier 0 — ML (XGBoost via yugo-ml)
         // isConfident=false means segment unseen in training → fall through
         try {
-            ResponseEntity<Void> health = mlClient.healthCheck();
-            if (health.getStatusCode().is2xxSuccessful()) {
+            Map<String, Object> health = mlClient.healthCheck();
+            if ("UP".equals(health.get("status"))) {
                 MlEtaResponseDTO ml = mlClient.predictEta(MlEtaRequestDTO.builder()
                         .routeId(routeId.toString())
                         .fromStopId(fromStopId.toString())
@@ -80,7 +79,7 @@ public class EtaEstimatorService {
                 }
             }
         } catch (Exception e) {
-            log.debug("ML unavailable or not confident, falling to Tier 1: {}", e.getMessage());
+            log.warn("ML unavailable, falling to Tier 1: {}", e.getMessage());
         }
 
         // Tier 1 — Live GPS (yugo-tracking, last 30 min, needs ≥2 samples)
