@@ -50,7 +50,7 @@ public class JourneyRankerService {
                 }
             }
         } catch (Exception e) {
-            log.debug("ML ranker unavailable, falling back to heuristic: {}", e.getMessage());
+            log.warn("ML ranker unavailable, falling back to heuristic: {}", e.getMessage());
         }
 
         return heuristicRank(journeys);
