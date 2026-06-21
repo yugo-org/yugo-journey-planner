@@ -70,7 +70,7 @@ public class EtaEstimatorService {
                         .fromStopId(fromStopId.toString())
                         .toStopId(toStopId.toString())
                         .hourOfDay(at.getHour())
-                        .dayOfWeek(at.getDayOfWeek().getValue())
+                        .dayOfWeek(at.getDayOfWeek().getValue() % 7)  // Java 1-7 → Python 0-6
                         .isPeak(isPeakHour(at.getHour()))
                         .distanceKm(distanceKm)
                         .build());
