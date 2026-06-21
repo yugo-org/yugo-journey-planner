@@ -13,11 +13,11 @@ import java.util.UUID;
 public interface RouteServiceClient {
 
     // Returns all route-stop entries with lat/lon — used by GraphService at startup
-    @GetMapping("/api/routes/stops")
+    @GetMapping("/api/v1/routes/stops")
     List<RouteStopDetailDTO> getAllRouteStops();
 
     // Fare calculation — userRole must match UserType enum: REGULAR, STUDENT, SENIOR, DISABLED
-    @GetMapping("/api/fares/calculate")
+    @GetMapping("/api/v1/fares/calculate")
     FareResponseDTO calculateFare(
             @RequestParam UUID routeId,
             @RequestParam UUID fromStopId,
