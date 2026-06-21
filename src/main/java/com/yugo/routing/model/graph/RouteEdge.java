@@ -2,9 +2,9 @@ package com.yugo.routing.model.graph;
 
 import com.yugo.routing.model.enums.EdgeType;
 import lombok.AllArgsConstructor;
-import lombok.Data;
+import lombok.Getter;
 
-@Data
+@Getter
 @AllArgsConstructor
 public class RouteEdge {
     private EdgeType type;
