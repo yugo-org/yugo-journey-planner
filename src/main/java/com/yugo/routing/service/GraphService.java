@@ -64,11 +64,13 @@ public class GraphService {
                 }
 
                 for (int i = 0; i < nodes.size() - 1; i++) {
-                    RouteStopDetailDTO next = stops.get(i + 1);
-                    // Static cost estimate: distance / 15 km/h — guides A*, not final ETA
-                    double staticCostSec = (next.getDistanceFromPrevKm() / 15.0) * 3600;
+                    RouteStopNode from = nodes.get(i);
+                    RouteStopNode to   = nodes.get(i + 1);
+                    // Use haversine stop-to-stop distance — avoids negative values from non-monotonic road distances
+                    double distKm = haversineKm(from.getLat(), from.getLon(), to.getLat(), to.getLon());
+                    double staticCostSec = (distKm / 15.0) * 3600;
                     RouteEdge edge = new RouteEdge(EdgeType.RIDE, staticCostSec);
-                    g.addEdge(nodes.get(i), nodes.get(i + 1), edge);
+                    g.addEdge(from, to, edge);
                     g.setEdgeWeight(edge, staticCostSec);
                 }
             }
@@ -106,6 +108,11 @@ public class GraphService {
             this.ready    = true;
             log.info("Graph built: {} nodes, {} edges", g.vertexSet().size(), g.edgeSet().size());
 
+            // Debug: count edges by type
+            long rideEdges = g.edgeSet().stream().filter(e -> e.getType() == com.yugo.routing.model.enums.EdgeType.RIDE).count();
+            long transferEdges = g.edgeSet().stream().filter(e -> e.getType() == com.yugo.routing.model.enums.EdgeType.TRANSFER).count();
+            log.info("  RIDE edges: {}, TRANSFER edges: {}", rideEdges, transferEdges);
+
         } catch (Exception e) {
             log.error("Graph build failed: {}", e.getMessage(), e);
             this.ready = false;
@@ -136,4 +143,14 @@ public class GraphService {
     }
 
     public boolean isReady() { return ready; }
+
+    private static double haversineKm(double lat1, double lon1, double lat2, double lon2) {
+        final double R = 6371.0;
+        double dLat = Math.toRadians(lat2 - lat1);
+        double dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat/2) * Math.sin(dLat/2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLon/2) * Math.sin(dLon/2);
+        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
 }

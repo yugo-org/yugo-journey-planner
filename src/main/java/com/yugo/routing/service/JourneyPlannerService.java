@@ -33,7 +33,12 @@ public class JourneyPlannerService {
     private final RoutingProperties props;
 
     public List<Journey> findJourneys(UUID originStopId, UUID destStopId,
-                                      LocalDateTime departureTime, String userRole) {
+                                      LocalDateTime departureTime, String userRole,
+                                      com.yugo.routing.model.enums.RankPreference preference) {
+
+        if (originStopId.equals(destStopId)) {
+            throw new NoRouteFoundException("Origin and destination stops must be different");
+        }
 
         Graph<RouteStopNode, RouteEdge> graph = graphService.getGraph();
         List<RouteStopNode> origins      = graphService.getNodesForStop(originStopId);
@@ -65,7 +70,7 @@ public class JourneyPlannerService {
                     GraphPath<RouteStopNode, RouteEdge> path = aStar.getPath(origin, dest);
                     if (path != null) rawPaths.add(path.getEdgeList());
                 } catch (Exception e) {
-                    log.debug("No path: {} → {}", origin.getStopName(), dest.getStopName());
+                    log.warn("A* exception {} → {}: {}", origin.getStopName(), dest.getStopName(), e.getMessage(), e);
                 }
             }
         }
@@ -84,7 +89,7 @@ public class JourneyPlannerService {
             throw new NoRouteFoundException("All paths exceed max transfers");
         }
 
-        return ranker.rank(journeys).stream()
+        return ranker.rank(journeys, preference).stream()
                 .limit(props.getMaxResults())
                 .toList();
     }
@@ -106,26 +111,41 @@ public class JourneyPlannerService {
             switch (edge.getType()) {
                 case RIDE -> {
                     double distKm = from.distanceTo(to) / 1000.0;
-                    EtaResult eta  = etaEstimator.estimate(
+                    EtaResult eta = etaEstimator.estimate(
                             from.getRouteId(), from.getStopId(), to.getStopId(), departureTime, distKm);
-                    int fare = fareCalculator.calculate(
-                            from.getRouteId(), from.getStopId(), to.getStopId(), userRole);
 
-                    legs.add(JourneyLeg.builder()
-                            .type(EdgeType.RIDE)
-                            .routeId(from.getRouteId())
-                            .routeName(from.getRouteCode())
-                            .boardStopId(from.getStopId())
-                            .boardStopName(from.getStopName())
-                            .alightStopId(to.getStopId())
-                            .alightStopName(to.getStopName())
-                            .etaSeconds(eta.getSeconds())
-                            .fareNpr(fare)
-                            .etaTier(eta.getTier())
-                            .build());
+                    // Merge consecutive same-route RIDE legs into one (board at first, alight at last)
+                    JourneyLeg last = legs.isEmpty() ? null : legs.get(legs.size() - 1);
+                    if (last != null && last.getType() == EdgeType.RIDE
+                            && from.getRouteId().equals(last.getRouteId())) {
+                        // Re-fetch fare for full merged segment (board→current alight)
+                        int mergedFare = fareCalculator.calculate(
+                                from.getRouteId(), last.getBoardStopId(), to.getStopId(), userRole);
+                        totalFare += mergedFare - last.getFareNpr(); // adjust delta
+                        last.setAlightStopId(to.getStopId());
+                        last.setAlightStopName(to.getStopName());
+                        last.setEtaSeconds(last.getEtaSeconds() + eta.getSeconds());
+                        last.setFareNpr(mergedFare);
+                        last.setEtaTier(EtaResult.worstOf(last.getEtaTier(), eta.getTier()));
+                    } else {
+                        int fare = fareCalculator.calculate(
+                                from.getRouteId(), from.getStopId(), to.getStopId(), userRole);
+                        legs.add(JourneyLeg.builder()
+                                .type(EdgeType.RIDE)
+                                .routeId(from.getRouteId())
+                                .routeName(from.getRouteCode())
+                                .boardStopId(from.getStopId())
+                                .boardStopName(from.getStopName())
+                                .alightStopId(to.getStopId())
+                                .alightStopName(to.getStopName())
+                                .etaSeconds(eta.getSeconds())
+                                .fareNpr(fare)
+                                .etaTier(eta.getTier())
+                                .build());
+                        totalFare += fare;
+                    }
 
                     totalTime += eta.getSeconds();
-                    totalFare += fare;
                     worstTier  = EtaResult.worstOf(worstTier, eta.getTier());
                 }
                 case TRANSFER -> {

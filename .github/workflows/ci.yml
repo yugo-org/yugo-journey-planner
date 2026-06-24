@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_DB: yugo_routing
+          POSTGRES_USER: yugo
+          POSTGRES_PASSWORD: yugo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Build yugo-commons
+        working-directory: ../yugo-commons
+        run: mvn clean install -DskipTests -q
+        continue-on-error: true
+
+      - name: Build & test
+        run: mvn clean verify -q
+        env:
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/yugo_routing
+          SPRING_DATASOURCE_USERNAME: yugo
+          SPRING_DATASOURCE_PASSWORD: yugo
+          SPRING_REDIS_HOST: localhost
+          INTERNAL_SECRET: test-secret

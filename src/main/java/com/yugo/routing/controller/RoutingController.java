@@ -2,10 +2,16 @@ package com.yugo.routing.controller;
 
 import com.yugo.routing.dto.request.JourneyRequestDTO;
 import com.yugo.routing.dto.response.JourneyResponseDTO;
+import com.yugo.routing.model.enums.RankPreference;
 import com.yugo.routing.model.journey.Journey;
 import com.yugo.routing.service.GraphService;
 import com.yugo.routing.service.JourneyPlannerService;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -31,30 +37,97 @@ public class RoutingController {
     @PostMapping("/journeys")
     @Operation(
         summary = "Plan a journey",
-        description = "Finds optimal routes between two stops at a given departure time. Returns ranked journey options with ETAs, fare estimates, and transfer points. Requires authentication.",
-        security = @SecurityRequirement(name = "bearerAuth")
+        description = """
+            Find bus routes between two stops. Returns up to 5 ranked journey options, \
+            each broken down by leg (RIDE / TRANSFER / WALK) with per-leg ETA and fare, \
+            plus journey-level totals.
+
+            **preference** controls ranking order:
+            - `FASTEST` *(default)* — minimise total travel time
+            - `CHEAPEST` — minimise total fare
+            - `FEWEST_TRANSFERS` — minimise number of bus changes
+            - `BALANCED` — normalised composite score across time, fare, and transfers
+
+            **userRole** controls fare discounts: STUDENT / ELDERLY → 45% off, DISABLED → free.
+            """,
+        security = @SecurityRequirement(name = "bearerAuth"),
+        requestBody = @RequestBody(
+            required = true,
+            content = @Content(
+                mediaType = "application/json",
+                schema = @Schema(implementation = JourneyRequestDTO.class),
+                examples = {
+                    @ExampleObject(name = "Fastest (default)",
+                        value = """
+                            {
+                              "originStopId": "6963da92-6697-4b60-879b-f2dd365df10e",
+                              "destinationStopId": "721b5016-fa36-4841-8c84-54cc4398d247",
+                              "departureTime": "2026-06-21T11:00:00",
+                              "userRole": "REGULAR",
+                              "preference": "FASTEST"
+                            }"""),
+                    @ExampleObject(name = "Cheapest",
+                        value = """
+                            {
+                              "originStopId": "6963da92-6697-4b60-879b-f2dd365df10e",
+                              "destinationStopId": "721b5016-fa36-4841-8c84-54cc4398d247",
+                              "departureTime": "2026-06-21T11:00:00",
+                              "userRole": "REGULAR",
+                              "preference": "CHEAPEST"
+                            }"""),
+                    @ExampleObject(name = "Fewest transfers",
+                        value = """
+                            {
+                              "originStopId": "6963da92-6697-4b60-879b-f2dd365df10e",
+                              "destinationStopId": "721b5016-fa36-4841-8c84-54cc4398d247",
+                              "departureTime": "2026-06-21T11:00:00",
+                              "userRole": "REGULAR",
+                              "preference": "FEWEST_TRANSFERS"
+                            }"""),
+                    @ExampleObject(name = "Student — balanced",
+                        value = """
+                            {
+                              "originStopId": "6963da92-6697-4b60-879b-f2dd365df10e",
+                              "destinationStopId": "721b5016-fa36-4841-8c84-54cc4398d247",
+                              "departureTime": "2026-06-21T11:00:00",
+                              "userRole": "STUDENT",
+                              "preference": "BALANCED"
+                            }""")
+                }
+            )
+        ),
+        responses = {
+            @ApiResponse(responseCode = "200", description = "Journey options ranked by preference"),
+            @ApiResponse(responseCode = "404", description = "No route found between these stops"),
+            @ApiResponse(responseCode = "503", description = "Graph still loading — retry shortly")
+        }
     )
     public ResponseEntity<JourneyResponseDTO> findJourneys(
             @RequestHeader(value = "X-User-Id", required = false) String userId,
-            @RequestBody @Valid JourneyRequestDTO request) {
+            @org.springframework.web.bind.annotation.RequestBody @Valid JourneyRequestDTO request) {
 
         if (!graphService.isReady()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(JourneyResponseDTO.error("Graph is still loading, retry in a moment"));
         }
 
+        RankPreference preference = request.getPreference() != null
+                ? request.getPreference()
+                : RankPreference.FASTEST;
+
         List<Journey> journeys = plannerService.findJourneys(
                 request.getOriginStopId(),
                 request.getDestinationStopId(),
                 request.getDepartureTime(),
-                request.getUserRole()
+                request.getUserRole(),
+                preference
         );
 
         for (int i = 0; i < journeys.size(); i++) {
             journeys.get(i).setRank(i + 1);
         }
 
-        return ResponseEntity.ok(JourneyResponseDTO.of(journeys));
+        return ResponseEntity.ok(JourneyResponseDTO.of(journeys, preference));
     }
 
     @PostMapping("/admin/graph/rebuild")
