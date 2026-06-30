@@ -48,7 +48,7 @@ public class RoutingController {
             - `FEWEST_TRANSFERS` — minimise number of bus changes
             - `BALANCED` — normalised composite score across time, fare, and transfers
 
-            **userRole** controls fare discounts: STUDENT / ELDERLY → 45% off, DISABLED → free.
+            Fare discount is applied automatically based on the authenticated user's role (from gateway header): STUDENT / ELDERLY → 45% off, DISABLED → free.
             """,
         security = @SecurityRequirement(name = "bearerAuth"),
         requestBody = @RequestBody(
@@ -62,8 +62,6 @@ public class RoutingController {
                             {
                               "originStopId": "6963da92-6697-4b60-879b-f2dd365df10e",
                               "destinationStopId": "721b5016-fa36-4841-8c84-54cc4398d247",
-                              "departureTime": "2026-06-21T11:00:00",
-                              "userRole": "REGULAR",
                               "preference": "FASTEST"
                             }"""),
                     @ExampleObject(name = "Cheapest",
@@ -71,8 +69,6 @@ public class RoutingController {
                             {
                               "originStopId": "6963da92-6697-4b60-879b-f2dd365df10e",
                               "destinationStopId": "721b5016-fa36-4841-8c84-54cc4398d247",
-                              "departureTime": "2026-06-21T11:00:00",
-                              "userRole": "REGULAR",
                               "preference": "CHEAPEST"
                             }"""),
                     @ExampleObject(name = "Fewest transfers",
@@ -80,17 +76,13 @@ public class RoutingController {
                             {
                               "originStopId": "6963da92-6697-4b60-879b-f2dd365df10e",
                               "destinationStopId": "721b5016-fa36-4841-8c84-54cc4398d247",
-                              "departureTime": "2026-06-21T11:00:00",
-                              "userRole": "REGULAR",
                               "preference": "FEWEST_TRANSFERS"
                             }"""),
-                    @ExampleObject(name = "Student — balanced",
+                    @ExampleObject(name = "Balanced",
                         value = """
                             {
                               "originStopId": "6963da92-6697-4b60-879b-f2dd365df10e",
                               "destinationStopId": "721b5016-fa36-4841-8c84-54cc4398d247",
-                              "departureTime": "2026-06-21T11:00:00",
-                              "userRole": "STUDENT",
                               "preference": "BALANCED"
                             }""")
                 }
@@ -103,7 +95,7 @@ public class RoutingController {
         }
     )
     public ResponseEntity<JourneyResponseDTO> findJourneys(
-            @RequestHeader(value = "X-User-Id", required = false) String userId,
+            @RequestHeader(value = "X-User-Role", defaultValue = "REGULAR") String userRole,
             @org.springframework.web.bind.annotation.RequestBody @Valid JourneyRequestDTO request) {
 
         if (!graphService.isReady()) {
@@ -118,8 +110,8 @@ public class RoutingController {
         List<Journey> journeys = plannerService.findJourneys(
                 request.getOriginStopId(),
                 request.getDestinationStopId(),
-                request.getDepartureTime(),
-                request.getUserRole(),
+                java.time.LocalDateTime.now(),
+                userRole,
                 preference
         );
 
