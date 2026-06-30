@@ -19,7 +19,7 @@ public class FareCalculatorService {
         try {
             // Map routing role names to yugo-route UserType enum values
             String userType = switch (userRole == null ? "REGULAR" : userRole.toUpperCase()) {
-                case "ELDERLY" -> "SENIOR";
+                case "ELDERLY", "SENIOR" -> "SENIOR";
                 case "STUDENT" -> "STUDENT";
                 case "DISABLED" -> "DISABLED";
                 default -> "REGULAR";

@@ -1,5 +1,6 @@
 package com.yugo.routing.controller;
 
+import com.yugo.routing.client.AuthServiceClient;
 import com.yugo.routing.dto.request.JourneyRequestDTO;
 import com.yugo.routing.dto.response.JourneyResponseDTO;
 import com.yugo.routing.model.enums.RankPreference;
@@ -33,6 +34,7 @@ public class RoutingController {
 
     private final JourneyPlannerService plannerService;
     private final GraphService graphService;
+    private final AuthServiceClient authClient;
 
     @PostMapping("/journeys")
     @Operation(
@@ -95,13 +97,15 @@ public class RoutingController {
         }
     )
     public ResponseEntity<JourneyResponseDTO> findJourneys(
-            @RequestHeader(value = "X-User-Role", defaultValue = "REGULAR") String userRole,
-            @org.springframework.web.bind.annotation.RequestBody @Valid JourneyRequestDTO request) {
+            @org.springframework.web.bind.annotation.RequestBody @Valid JourneyRequestDTO request,
+            @RequestHeader(value = "X-User-Id", required = false) String userId) {
 
         if (!graphService.isReady()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(JourneyResponseDTO.error("Graph is still loading, retry in a moment"));
         }
+
+        String userRole = resolveUserRole(userId);
 
         RankPreference preference = request.getPreference() != null
                 ? request.getPreference()
@@ -120,6 +124,17 @@ public class RoutingController {
         }
 
         return ResponseEntity.ok(JourneyResponseDTO.of(journeys, preference));
+    }
+
+    private String resolveUserRole(String userId) {
+        if (userId == null) return "REGULAR";
+        try {
+            String type = authClient.getUserType(java.util.UUID.fromString(userId));
+            return type != null ? type : "REGULAR";
+        } catch (Exception e) {
+            log.warn("Could not fetch user type for {}: {}", userId, e.getMessage());
+            return "REGULAR";
+        }
     }
 
     @PostMapping("/admin/graph/rebuild")
