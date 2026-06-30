@@ -48,7 +48,7 @@ public class GraphService {
             // 2. Add nodes and RIDE edges
             for (var entry : byRoute.entrySet()) {
                 List<RouteStopDetailDTO> stops = entry.getValue().stream()
-                        .sorted(Comparator.comparingInt(RouteStopDetailDTO::getSequence))
+                        .sorted(Comparator.comparingInt(rs -> rs.getSequence() != null ? rs.getSequence() : 0))
                         .toList();
 
                 List<RouteStopNode> nodes = new ArrayList<>();
@@ -56,7 +56,7 @@ public class GraphService {
                     RouteStopNode node = new RouteStopNode(
                             rs.getRouteId(), rs.getStopId(),
                             rs.getRouteCode(), rs.getStopName(),
-                            rs.getLat(), rs.getLon(), rs.getSequence()
+                            rs.getLatitude(), rs.getLongitude(), rs.getSequence()
                     );
                     g.addVertex(node);
                     nodes.add(node);
