@@ -168,6 +168,18 @@ public class JourneyPlannerService {
             }
         }
 
+        // Strip phantom TRANSFER legs at start or end (A* artifact from multi-origin runs)
+        while (!legs.isEmpty() && legs.get(0).getType() == EdgeType.TRANSFER) {
+            totalTime -= legs.get(0).getWaitSeconds();
+            numTransfers--;
+            legs.remove(0);
+        }
+        while (!legs.isEmpty() && legs.get(legs.size() - 1).getType() == EdgeType.TRANSFER) {
+            totalTime -= legs.get(legs.size() - 1).getWaitSeconds();
+            numTransfers--;
+            legs.remove(legs.size() - 1);
+        }
+
         return Journey.builder()
                 .legs(legs)
                 .totalTimeSeconds(totalTime)
