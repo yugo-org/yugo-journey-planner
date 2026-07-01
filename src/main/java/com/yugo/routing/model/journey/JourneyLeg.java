@@ -1,10 +1,12 @@
 package com.yugo.routing.model.journey;
 
+import com.yugo.routing.dto.response.StopPoint;
 import com.yugo.routing.model.enums.EdgeType;
 import com.yugo.routing.model.enums.EtaTier;
 import lombok.Builder;
 import lombok.Data;
 
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -22,6 +24,11 @@ public class JourneyLeg {
     private int etaSeconds;
     private int fareNpr;
     private EtaTier etaTier;
+
+    // RIDE geometry — start/end with coords, path as [[lat,lon],...] for map rendering
+    private StopPoint start;
+    private StopPoint end;
+    private List<double[]> path;
 
     // WALK legs only
     private int walkSeconds;

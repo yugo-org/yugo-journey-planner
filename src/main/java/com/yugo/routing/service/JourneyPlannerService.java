@@ -1,6 +1,7 @@
 package com.yugo.routing.service;
 
 import com.yugo.routing.config.RoutingProperties;
+import com.yugo.routing.dto.response.StopPoint;
 import com.yugo.routing.exception.NoRouteFoundException;
 import com.yugo.routing.model.enums.EdgeType;
 import com.yugo.routing.model.enums.EtaTier;
@@ -20,6 +21,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.Arrays;
 
 @Service
 @Slf4j
@@ -118,18 +120,23 @@ public class JourneyPlannerService {
                     JourneyLeg last = legs.isEmpty() ? null : legs.get(legs.size() - 1);
                     if (last != null && last.getType() == EdgeType.RIDE
                             && from.getRouteId().equals(last.getRouteId())) {
-                        // Re-fetch fare for full merged segment (board→current alight)
                         int mergedFare = fareCalculator.calculate(
                                 from.getRouteId(), last.getBoardStopId(), to.getStopId(), userRole);
-                        totalFare += mergedFare - last.getFareNpr(); // adjust delta
+                        totalFare += mergedFare - last.getFareNpr();
                         last.setAlightStopId(to.getStopId());
                         last.setAlightStopName(to.getStopName());
                         last.setEtaSeconds(last.getEtaSeconds() + eta.getSeconds());
                         last.setFareNpr(mergedFare);
                         last.setEtaTier(EtaResult.worstOf(last.getEtaTier(), eta.getTier()));
+                        last.setEnd(new StopPoint(to.getStopId(), to.getStopName(), to.getLat(), to.getLon()));
+                        if (last.getPath() != null) last.getPath().add(new double[]{to.getLat(), to.getLon()});
                     } else {
                         int fare = fareCalculator.calculate(
                                 from.getRouteId(), from.getStopId(), to.getStopId(), userRole);
+                        List<double[]> path = new ArrayList<>(Arrays.asList(
+                                new double[]{from.getLat(), from.getLon()},
+                                new double[]{to.getLat(), to.getLon()}
+                        ));
                         legs.add(JourneyLeg.builder()
                                 .type(EdgeType.RIDE)
                                 .routeId(from.getRouteId())
@@ -141,6 +148,9 @@ public class JourneyPlannerService {
                                 .etaSeconds(eta.getSeconds())
                                 .fareNpr(fare)
                                 .etaTier(eta.getTier())
+                                .start(new StopPoint(from.getStopId(), from.getStopName(), from.getLat(), from.getLon()))
+                                .end(new StopPoint(to.getStopId(), to.getStopName(), to.getLat(), to.getLon()))
+                                .path(path)
                                 .build());
                         totalFare += fare;
                     }
