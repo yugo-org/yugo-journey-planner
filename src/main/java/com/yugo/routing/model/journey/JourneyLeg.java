@@ -17,6 +17,7 @@ public class JourneyLeg {
     // RIDE legs only
     private UUID routeId;
     private String routeName;
+    private String operatorName;
     private UUID boardStopId;
     private String boardStopName;
     private UUID alightStopId;

@@ -19,8 +19,12 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import java.util.Arrays;
 
 @Service
@@ -43,8 +47,10 @@ public class JourneyPlannerService {
         }
 
         Graph<RouteStopNode, RouteEdge> graph = graphService.getGraph();
-        List<RouteStopNode> origins      = graphService.getNodesForStop(originStopId);
-        List<RouteStopNode> destinations = graphService.getNodesForStop(destStopId);
+        // Near-adjacent stops (same physical place fragmented into rows) count as one:
+        // a route that reaches any of them reaches the requested stop.
+        List<RouteStopNode> origins      = graphService.getNodesNearStop(originStopId);
+        List<RouteStopNode> destinations = graphService.getNodesNearStop(destStopId);
 
         if (origins.isEmpty() || destinations.isEmpty()) {
             throw new NoRouteFoundException("Stop not found in graph");
@@ -81,11 +87,33 @@ public class JourneyPlannerService {
             throw new NoRouteFoundException("No journey found between these stops");
         }
 
-        List<Journey> journeys = rawPaths.stream()
-                .map(path -> buildJourney(path, graph, departureTime, userRole))
-                .filter(j -> j.getNumTransfers() <= props.getMaxTransfers())
-                .distinct() // deduplicate identical paths from multi-origin A* runs
+        // Popular stops map to many graph nodes, so the origin×destination loop yields
+        // dozens of near-identical A* paths. buildJourney() runs an ML ETA lookup per
+        // edge, so keep only the cheapest candidates (by static A* cost) before building —
+        // bounds ML fan-out regardless of how many nodes a stop expands to.
+        int candidateCap = Math.max(props.getMaxResults() * 3, 10);
+        List<List<RouteEdge>> prunedPaths = rawPaths.stream()
+                .sorted(Comparator.comparingDouble(
+                        p -> p.stream().mapToDouble(RouteEdge::getBaseCostSeconds).sum()))
+                .limit(candidateCap)
                 .toList();
+
+        // Multi-origin/-destination A* yields many paths that are the same ride sequence
+        // (same buses, same board/alight stops) reached via different graph nodes.
+        // Dedupe by leg content — Journey has no value-equality, so distinct() misses these.
+        Map<String, Journey> bySignature = new LinkedHashMap<>();
+        for (List<RouteEdge> path : prunedPaths) {
+            Journey j = buildJourney(path, graph, departureTime, userRole);
+            if (j.getNumTransfers() > props.getMaxTransfers()) {
+                continue;
+            }
+            String sig = j.getLegs().stream()
+                    .map(l -> l.getType() + ":" + l.getRouteId()
+                            + ":" + l.getBoardStopId() + ">" + l.getAlightStopId())
+                    .collect(Collectors.joining("|"));
+            bySignature.putIfAbsent(sig, j);
+        }
+        List<Journey> journeys = new ArrayList<>(bySignature.values());
 
         if (journeys.isEmpty()) {
             throw new NoRouteFoundException("All paths exceed max transfers");
@@ -141,6 +169,7 @@ public class JourneyPlannerService {
                                 .type(EdgeType.RIDE)
                                 .routeId(from.getRouteId())
                                 .routeName(from.getRouteCode())
+                                .operatorName(graphService.getOperatorName(from.getRouteId()))
                                 .boardStopId(from.getStopId())
                                 .boardStopName(from.getStopName())
                                 .alightStopId(to.getStopId())

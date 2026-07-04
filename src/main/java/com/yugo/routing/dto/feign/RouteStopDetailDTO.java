@@ -8,6 +8,7 @@ import java.util.UUID;
 public class RouteStopDetailDTO {
     private UUID routeId;
     private String routeCode;
+    private String operatorName;
     private UUID stopId;
     private String stopName;
     private Double latitude;

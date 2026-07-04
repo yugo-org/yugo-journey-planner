@@ -30,6 +30,13 @@ public class GraphService {
 
     private volatile DefaultDirectedWeightedGraph<RouteStopNode, RouteEdge> graph;
     private volatile Map<UUID, List<RouteStopNode>> stopToNodes;
+    // stopId → nearby stopIds (incl self). Data providers fragment one physical place into
+    // several stops (e.g. RNAC / Sundhara 68m apart); grouping them lets origin/destination
+    // lookups treat them as the same place, so a single route that reaches either counts.
+    private volatile Map<UUID, List<UUID>> nearbyStops;
+    // routeId → operating org name (e.g. "Sajha Yatayat"), for display in journey legs
+    private volatile Map<UUID, String> routeOperator;
+    private static final double SAME_PLACE_METERS = 75.0;
     private volatile boolean ready = false;
 
     @PostConstruct
@@ -44,6 +51,13 @@ public class GraphService {
             List<RouteStopDetailDTO> routeStops = routeClient.getAllRouteStops();
             Map<UUID, List<RouteStopDetailDTO>> byRoute = routeStops.stream()
                     .collect(Collectors.groupingBy(RouteStopDetailDTO::getRouteId));
+
+            Map<UUID, String> operators = new HashMap<>();
+            for (RouteStopDetailDTO rs : routeStops) {
+                if (rs.getOperatorName() != null) {
+                    operators.putIfAbsent(rs.getRouteId(), rs.getOperatorName());
+                }
+            }
 
             // 2. Add nodes and RIDE edges
             for (var entry : byRoute.entrySet()) {
@@ -103,10 +117,36 @@ public class GraphService {
                 }
             }
 
+            // 5. Proximity index — group stops within SAME_PLACE_METERS as one place.
+            Map<UUID, double[]> stopCoord = new HashMap<>();
+            for (var e : index.entrySet()) {
+                RouteStopNode n = e.getValue().get(0);
+                stopCoord.put(e.getKey(), new double[]{n.getLat(), n.getLon()});
+            }
+            Map<UUID, List<UUID>> nearby = new HashMap<>();
+            List<UUID> ids = new ArrayList<>(stopCoord.keySet());
+            for (UUID id : ids) {
+                nearby.computeIfAbsent(id, k -> new ArrayList<>()).add(id);
+            }
+            for (int i = 0; i < ids.size(); i++) {
+                double[] ca = stopCoord.get(ids.get(i));
+                for (int j = i + 1; j < ids.size(); j++) {
+                    double[] cb = stopCoord.get(ids.get(j));
+                    if (haversineKm(ca[0], ca[1], cb[0], cb[1]) * 1000.0 <= SAME_PLACE_METERS) {
+                        nearby.get(ids.get(i)).add(ids.get(j));
+                        nearby.get(ids.get(j)).add(ids.get(i));
+                    }
+                }
+            }
+
             this.graph    = g;
             this.stopToNodes = index;
+            this.nearbyStops = nearby;
+            this.routeOperator = operators;
             this.ready    = true;
-            log.info("Graph built: {} nodes, {} edges", g.vertexSet().size(), g.edgeSet().size());
+            long grouped = nearby.values().stream().filter(l -> l.size() > 1).count();
+            log.info("Graph built: {} nodes, {} edges ({} stops share a place)",
+                    g.vertexSet().size(), g.edgeSet().size(), grouped);
 
             // Debug: count edges by type
             long rideEdges = g.edgeSet().stream().filter(e -> e.getType() == com.yugo.routing.model.enums.EdgeType.RIDE).count();
@@ -140,6 +180,24 @@ public class GraphService {
 
     public List<RouteStopNode> getNodesForStop(UUID stopId) {
         return stopToNodes.getOrDefault(stopId, List.of());
+    }
+
+    /** Operating org name for a route (e.g. "Sajha Yatayat"), or null if unknown. */
+    public String getOperatorName(UUID routeId) {
+        return routeOperator == null ? null : routeOperator.get(routeId);
+    }
+
+    /**
+     * Nodes for this stop AND every stop within {@link #SAME_PLACE_METERS} — used for
+     * origin/destination lookup so fragmented-but-adjacent stops count as one place.
+     */
+    public List<RouteStopNode> getNodesNearStop(UUID stopId) {
+        List<UUID> group = nearbyStops.getOrDefault(stopId, List.of(stopId));
+        List<RouteStopNode> out = new ArrayList<>();
+        for (UUID id : group) {
+            out.addAll(stopToNodes.getOrDefault(id, List.of()));
+        }
+        return out;
     }
 
     public boolean isReady() { return ready; }

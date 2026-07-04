@@ -43,6 +43,21 @@ public class EtaEstimatorService {
     // Refreshed every 10 min from route_segment_baselines table — GPS-accumulated averages
     private final Map<String, Integer> historicalAverages = new ConcurrentHashMap<>();
 
+    // Hour/day-agnostic mean per segment — real measured times (e.g. GPX bootstrap) where
+    // we have too few samples to key by hour. Used when the exact hour+day baseline misses.
+    private final Map<String, Integer> segmentBaselines = new ConcurrentHashMap<>();
+
+    // ML health, cached: one journey estimates hundreds of edges — a /health round-trip
+    // per edge is what pins the request. Check at most once per TTL window instead.
+    private volatile boolean mlHealthy = false;
+    private volatile long mlHealthCheckedAtMs = 0L;
+    private static final long ML_HEALTH_TTL_MS = 15_000;
+
+    // ML ETA memo: A* builds many candidate paths that reuse the same route segments,
+    // so the same (segment, hour, dow) is estimated repeatedly. Cache collapses the
+    // per-edge HTTP fan-out; cleared with the historical refresh below.
+    private final Map<String, EtaResult> mlEtaCache = new ConcurrentHashMap<>();
+
     // Direct DB access for historical data (yugo_routing schema owns this table)
     private final BaselineRepository baselineRepository;
 
@@ -62,9 +77,14 @@ public class EtaEstimatorService {
 
         // Tier 0 — ML (XGBoost via yugo-ml)
         // isConfident=false means segment unseen in training → fall through
+        String mlKey = segmentKey(routeId, fromStopId, toStopId)
+                + ":" + at.getHour() + ":" + (at.getDayOfWeek().getValue() % 7);
+        EtaResult cachedMl = mlEtaCache.get(mlKey);
+        if (cachedMl != null) {
+            return cachedMl;
+        }
         try {
-            Map<String, Object> health = mlClient.healthCheck();
-            if ("UP".equals(health.get("status"))) {
+            if (isMlHealthy()) {
                 MlEtaResponseDTO ml = mlClient.predictEta(MlEtaRequestDTO.builder()
                         .routeId(routeId.toString())
                         .fromStopId(fromStopId.toString())
@@ -75,7 +95,9 @@ public class EtaEstimatorService {
                         .distanceKm(distanceKm)
                         .build());
                 if (ml != null && ml.isConfident()) {
-                    return new EtaResult(ml.getPredictedSeconds(), EtaTier.ML);
+                    EtaResult r = new EtaResult(ml.getPredictedSeconds(), EtaTier.ML);
+                    mlEtaCache.put(mlKey, r);
+                    return r;
                 }
             }
         } catch (Exception e) {
@@ -103,6 +125,12 @@ public class EtaEstimatorService {
             return new EtaResult(historical, EtaTier.HISTORICAL);
         }
 
+        // Tier 2b — segment mean across all hours/days (real measured time, hour unknown)
+        Integer segMean = segmentBaselines.get(segmentKey(routeId, fromStopId, toStopId));
+        if (segMean != null) {
+            return new EtaResult(segMean, EtaTier.HISTORICAL);
+        }
+
         // Tier 3 — Static manual measurement from yugo-route
         Integer staticVal = staticBaselines.get(segmentKey(routeId, fromStopId, toStopId));
         if (staticVal != null) {
@@ -122,19 +150,47 @@ public class EtaEstimatorService {
     @Scheduled(fixedDelay = 600_000)
     public void refreshHistoricalAverages() {
         try {
-            List<RouteSegmentBaseline> baselines = baselineRepository.findAllWithMinSamples(10);
+            List<RouteSegmentBaseline> baselines = baselineRepository.findAllWithMinSamples(1);
             Map<String, Integer> fresh = new HashMap<>();
+            Map<String, long[]> segAgg = new HashMap<>();   // segKey -> [weightedSum, totalSamples]
             for (RouteSegmentBaseline b : baselines) {
                 String key = historicalKey(b.getRouteId(), b.getFromStopId(), b.getToStopId(),
                         b.getHourOfDay(), b.getDayOfWeek());
                 fresh.put(key, b.getMeanSeconds().intValue());
+                String seg = segmentKey(b.getRouteId(), b.getFromStopId(), b.getToStopId());
+                int n = Math.max(1, b.getSampleCount());
+                long[] agg = segAgg.computeIfAbsent(seg, k -> new long[2]);
+                agg[0] += (long) b.getMeanSeconds().doubleValue() * n;
+                agg[1] += n;
             }
             historicalAverages.clear();
             historicalAverages.putAll(fresh);
-            log.debug("Refreshed historical ETA: {} entries", historicalAverages.size());
+            segmentBaselines.clear();
+            segAgg.forEach((seg, agg) -> segmentBaselines.put(seg, (int) (agg[0] / agg[1])));
+            log.info("Refreshed ETA baselines: {} hour-keyed, {} segment-level", fresh.size(), segmentBaselines.size());
         } catch (Exception e) {
             log.warn("Historical ETA refresh failed: {}", e.getMessage());
         }
+        // Expire memoized ML ETAs so peak/off-peak shifts are picked up.
+        mlEtaCache.clear();
+    }
+
+    /**
+     * ML health, checked at most once per {@link #ML_HEALTH_TTL_MS}.
+     * Prevents a /health round-trip on every edge of every candidate path.
+     */
+    private boolean isMlHealthy() {
+        long now = System.currentTimeMillis();
+        if (now - mlHealthCheckedAtMs > ML_HEALTH_TTL_MS) {
+            try {
+                Map<String, Object> health = mlClient.healthCheck();
+                mlHealthy = "UP".equals(health.get("status"));
+            } catch (Exception e) {
+                mlHealthy = false;
+            }
+            mlHealthCheckedAtMs = now;
+        }
+        return mlHealthy;
     }
 
     private boolean isPeakHour(int hour) {

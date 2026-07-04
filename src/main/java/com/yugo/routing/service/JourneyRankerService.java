@@ -50,7 +50,7 @@ public class JourneyRankerService {
                     }
                     if (!ranked.isEmpty()) {
                         log.debug("ML ranking applied ({} journeys, preference={})", ranked.size(), preference);
-                        return ranked;
+                        return dropDominated(ranked);
                     }
                 }
             } catch (Exception e) {
@@ -58,7 +58,36 @@ public class JourneyRankerService {
             }
         }
 
-        return heuristicRank(journeys, preference);
+        return dropDominated(heuristicRank(journeys, preference));
+    }
+
+    /**
+     * Keep only journeys worth showing: drop any that another journey beats (or ties) on
+     * time, fare AND transfers all at once (Pareto dominance), and collapse exact-metric
+     * ties. A direct 0-transfer ride makes strictly-slower, pricier transfer options noise —
+     * alternatives survive only when they genuinely trade one axis off against another.
+     * Input order (rank order) is preserved.
+     */
+    private List<Journey> dropDominated(List<Journey> ordered) {
+        List<Journey> kept = new ArrayList<>();
+        java.util.Set<String> seenMetrics = new java.util.HashSet<>();
+        for (Journey b : ordered) {
+            String sig = b.getTotalTimeSeconds() + ":" + b.getTotalFareNpr() + ":" + b.getNumTransfers();
+            if (!seenMetrics.add(sig)) continue;                 // identical time/fare/transfers → keep first only
+            boolean dominated = ordered.stream().anyMatch(a -> a != b && dominates(a, b));
+            if (!dominated) kept.add(b);
+        }
+        return kept.isEmpty() ? ordered.subList(0, 1) : kept;
+    }
+
+    private boolean dominates(Journey a, Journey b) {
+        boolean noWorse = a.getTotalTimeSeconds() <= b.getTotalTimeSeconds()
+                && a.getTotalFareNpr() <= b.getTotalFareNpr()
+                && a.getNumTransfers() <= b.getNumTransfers();
+        boolean strictlyBetter = a.getTotalTimeSeconds() < b.getTotalTimeSeconds()
+                || a.getTotalFareNpr() < b.getTotalFareNpr()
+                || a.getNumTransfers() < b.getNumTransfers();
+        return noWorse && strictlyBetter;
     }
 
     private List<Journey> heuristicRank(List<Journey> journeys, RankPreference preference) {
