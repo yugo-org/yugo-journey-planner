@@ -111,9 +111,9 @@ public class RoutingController {
                 ? request.getPreference()
                 : RankPreference.FASTEST;
 
-        List<Journey> journeys = plannerService.findJourneys(
-                request.getOriginStopId(),
-                request.getDestinationStopId(),
+        List<Journey> journeys = plannerService.planFromPoints(
+                request.getOriginStopId(), request.getOriginLat(), request.getOriginLon(),
+                request.getDestinationStopId(), request.getDestLat(), request.getDestLon(),
                 java.time.LocalDateTime.now(),
                 userRole,
                 preference

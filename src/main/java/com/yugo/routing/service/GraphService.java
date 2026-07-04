@@ -36,6 +36,8 @@ public class GraphService {
     private volatile Map<UUID, List<UUID>> nearbyStops;
     // routeId → operating org name (e.g. "Sajha Yatayat"), for display in journey legs
     private volatile Map<UUID, String> routeOperator;
+    // stopId → [lat, lon] for every stop in the graph — used to snap a raw point to stops
+    private volatile Map<UUID, double[]> stopCoords;
     private static final double SAME_PLACE_METERS = 75.0;
     private volatile boolean ready = false;
 
@@ -143,6 +145,7 @@ public class GraphService {
             this.stopToNodes = index;
             this.nearbyStops = nearby;
             this.routeOperator = operators;
+            this.stopCoords = stopCoord;
             this.ready    = true;
             long grouped = nearby.values().stream().filter(l -> l.size() > 1).count();
             log.info("Graph built: {} nodes, {} edges ({} stops share a place)",
@@ -185,6 +188,25 @@ public class GraphService {
     /** Operating org name for a route (e.g. "Sajha Yatayat"), or null if unknown. */
     public String getOperatorName(UUID routeId) {
         return routeOperator == null ? null : routeOperator.get(routeId);
+    }
+
+    /** A stop plus its straight-line distance in metres from a query point. */
+    public record NearStop(UUID stopId, double meters) {}
+
+    /**
+     * Stops within {@code radiusM} of a point, nearest first, capped at {@code limit}.
+     * Used to snap a raw lat/lon to real boarding/alighting stops.
+     */
+    public List<NearStop> nearestStops(double lat, double lon, double radiusM, int limit) {
+        if (stopCoords == null) return List.of();
+        List<NearStop> near = new ArrayList<>();
+        for (var e : stopCoords.entrySet()) {
+            double[] c = e.getValue();
+            double d = haversineKm(lat, lon, c[0], c[1]) * 1000.0;
+            if (d <= radiusM) near.add(new NearStop(e.getKey(), d));
+        }
+        near.sort(Comparator.comparingDouble(NearStop::meters));
+        return near.size() > limit ? near.subList(0, limit) : near;
     }
 
     /**

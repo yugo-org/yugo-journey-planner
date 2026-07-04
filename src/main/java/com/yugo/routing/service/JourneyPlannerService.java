@@ -38,12 +38,111 @@ public class JourneyPlannerService {
     private final JourneyRankerService ranker;
     private final RoutingProperties props;
 
+    // How far a raw point may be from the stop it snaps to.
+    private static final double ACCESS_RADIUS_M = 1500;   // origin → nearest boarding stop
+    private static final double EGRESS_RADIUS_M = 800;    // destination → nearby alighting stops
+    private static final int    DEST_CANDIDATES = 4;      // alighting stops to try
+    private static final double WALK_SPEED_MPS  = 1.4;    // ~5 km/h
+
+    /**
+     * Plan between two raw points. Origin snaps to its single nearest stop (board there,
+     * no access walk, per product design); destination snaps to several nearby stops and
+     * each result gets a walking leg from the alighting stop to the actual destination.
+     * Either end may instead be given as a stop UUID.
+     */
+    public List<Journey> planFromPoints(UUID originStopId, Double oLat, Double oLon,
+                                        UUID destStopId, Double dLat, Double dLon,
+                                        LocalDateTime departureTime, String userRole,
+                                        com.yugo.routing.model.enums.RankPreference preference) {
+        // Origin → the nearest stop (no access walk leg)
+        UUID originStop = originStopId;
+        if (originStop == null) {
+            if (oLat == null || oLon == null) {
+                throw new NoRouteFoundException("Origin stop or coordinates required");
+            }
+            List<GraphService.NearStop> near = graphService.nearestStops(oLat, oLon, ACCESS_RADIUS_M, 1);
+            if (near.isEmpty()) throw new NoRouteFoundException("No bus stop near the origin");
+            originStop = near.get(0).stopId();
+        }
+
+        // Destination → several nearby stops; the last leg walks from the stop to the point
+        List<GraphService.NearStop> destStops;
+        if (destStopId != null) {
+            destStops = List.of(new GraphService.NearStop(destStopId, 0));
+        } else {
+            if (dLat == null || dLon == null) {
+                throw new NoRouteFoundException("Destination stop or coordinates required");
+            }
+            destStops = graphService.nearestStops(dLat, dLon, EGRESS_RADIUS_M, DEST_CANDIDATES);
+            if (destStops.isEmpty()) throw new NoRouteFoundException("No bus stop near the destination");
+        }
+
+        List<Journey> all = new ArrayList<>();
+        for (GraphService.NearStop dc : destStops) {
+            if (originStop.equals(dc.stopId())) continue;
+            List<Journey> js = candidateJourneys(originStop, dc.stopId(), departureTime, userRole);
+            if (dLat != null && dLon != null && dc.meters() > 50) {
+                for (Journey j : js) appendEgressWalk(j, dc.stopId(), dc.meters(), dLat, dLon);
+            }
+            all.addAll(js);
+        }
+        if (all.isEmpty()) {
+            throw new NoRouteFoundException("No journey found between these points");
+        }
+
+        // Dedupe across destination candidates by leg signature, then rank + limit once.
+        Map<String, Journey> uniq = new LinkedHashMap<>();
+        for (Journey j : all) {
+            String sig = j.getLegs().stream()
+                    .map(l -> l.getType() + ":" + l.getRouteId()
+                            + ":" + l.getBoardStopId() + ">" + l.getAlightStopId())
+                    .collect(Collectors.joining("|"));
+            uniq.putIfAbsent(sig, j);
+        }
+        return ranker.rank(new ArrayList<>(uniq.values()), preference).stream()
+                .limit(props.getMaxResults())
+                .toList();
+    }
+
+    /** Append a walk leg from the alighting stop to the real destination point. */
+    private void appendEgressWalk(Journey j, UUID stopId, double meters, double dLat, double dLon) {
+        int secs = (int) Math.round(meters / WALK_SPEED_MPS);
+        JourneyLeg last = j.getLegs().get(j.getLegs().size() - 1);
+        j.getLegs().add(JourneyLeg.builder()
+                .type(EdgeType.WALK)
+                .boardStopId(stopId)
+                .boardStopName(last.getAlightStopName())
+                .start(last.getEnd())
+                .end(new StopPoint(null, "Destination", dLat, dLon))
+                .walkMeters(meters)
+                .walkSeconds(secs)
+                .etaSeconds(secs)
+                .build());
+        j.setTotalWalkMeters(j.getTotalWalkMeters() + meters);
+        j.setTotalTimeSeconds(j.getTotalTimeSeconds() + secs);
+    }
+
     public List<Journey> findJourneys(UUID originStopId, UUID destStopId,
                                       LocalDateTime departureTime, String userRole,
                                       com.yugo.routing.model.enums.RankPreference preference) {
 
         if (originStopId.equals(destStopId)) {
             throw new NoRouteFoundException("Origin and destination stops must be different");
+        }
+        List<Journey> journeys = candidateJourneys(originStopId, destStopId, departureTime, userRole);
+        if (journeys.isEmpty()) {
+            throw new NoRouteFoundException("No journey found between these stops");
+        }
+        return ranker.rank(journeys, preference).stream()
+                .limit(props.getMaxResults())
+                .toList();
+    }
+
+    /** Build deduped journey candidates for one stop pair (no ranking/limit). */
+    private List<Journey> candidateJourneys(UUID originStopId, UUID destStopId,
+                                            LocalDateTime departureTime, String userRole) {
+        if (originStopId.equals(destStopId)) {
+            return List.of();
         }
 
         Graph<RouteStopNode, RouteEdge> graph = graphService.getGraph();
@@ -53,7 +152,7 @@ public class JourneyPlannerService {
         List<RouteStopNode> destinations = graphService.getNodesNearStop(destStopId);
 
         if (origins.isEmpty() || destinations.isEmpty()) {
-            throw new NoRouteFoundException("Stop not found in graph");
+            return List.of();
         }
 
         // Destination centroid for A* heuristic
@@ -84,7 +183,7 @@ public class JourneyPlannerService {
         }
 
         if (rawPaths.isEmpty()) {
-            throw new NoRouteFoundException("No journey found between these stops");
+            return List.of();
         }
 
         // Popular stops map to many graph nodes, so the origin×destination loop yields
@@ -113,15 +212,7 @@ public class JourneyPlannerService {
                     .collect(Collectors.joining("|"));
             bySignature.putIfAbsent(sig, j);
         }
-        List<Journey> journeys = new ArrayList<>(bySignature.values());
-
-        if (journeys.isEmpty()) {
-            throw new NoRouteFoundException("All paths exceed max transfers");
-        }
-
-        return ranker.rank(journeys, preference).stream()
-                .limit(props.getMaxResults())
-                .toList();
+        return new ArrayList<>(bySignature.values());
     }
 
     private Journey buildJourney(List<RouteEdge> edgePath,

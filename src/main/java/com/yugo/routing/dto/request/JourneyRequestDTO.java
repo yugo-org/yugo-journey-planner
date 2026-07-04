@@ -2,22 +2,32 @@ package com.yugo.routing.dto.request;
 
 import com.yugo.routing.model.enums.RankPreference;
 import io.swagger.v3.oas.annotations.media.Schema;
-import jakarta.validation.constraints.NotNull;
 import lombok.Data;
 
 import java.util.UUID;
 
 @Data
-@Schema(name = "JourneyRequest", description = "Parameters for planning a bus journey")
+@Schema(name = "JourneyRequest", description = "Parameters for planning a bus journey. "
+        + "Give either a stop UUID or a lat/lon per end. Origin snaps to its nearest stop "
+        + "(board there, no access walk); destination snaps to nearby stops and the last leg "
+        + "is a walk from the alighting stop to the destination point.")
 public class JourneyRequestDTO {
 
-    @NotNull
-    @Schema(description = "Stop UUID where the journey starts", example = "6963da92-6697-4b60-879b-f2dd365df10e")
+    @Schema(description = "Stop UUID where the journey starts (or give originLat/originLon)")
     private UUID originStopId;
 
-    @NotNull
-    @Schema(description = "Stop UUID where the journey ends", example = "721b5016-fa36-4841-8c84-54cc4398d247")
+    @Schema(description = "Stop UUID where the journey ends (or give destLat/destLon)")
     private UUID destinationStopId;
+
+    @Schema(description = "Origin latitude — snapped to the nearest boarding stop")
+    private Double originLat;
+    @Schema(description = "Origin longitude")
+    private Double originLon;
+
+    @Schema(description = "Destination latitude — a walk leg bridges the nearest stop to here")
+    private Double destLat;
+    @Schema(description = "Destination longitude")
+    private Double destLon;
 
     @Schema(description = "Maximum number of bus changes allowed", defaultValue = "2", minimum = "0", maximum = "5")
     private int maxTransfers = 2;
