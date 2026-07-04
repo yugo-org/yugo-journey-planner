@@ -35,6 +35,11 @@ eureka:
     lease-expiration-duration-in-seconds: 30
 
 yugo:
+  baato:
+    key: ${BAATO_API_KEY:}
+    base-url: https://api.baato.io/api/v1
+  nominatim:
+    base-url: https://nominatim.openstreetmap.org
   jwt:
     secret: ${JWT_SECRET}
   routing:
