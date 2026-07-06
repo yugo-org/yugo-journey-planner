@@ -37,6 +37,7 @@ public class JourneyPlannerService {
     private final FareCalculatorService fareCalculator;
     private final JourneyRankerService ranker;
     private final RoutingProperties props;
+    private final PlacesService placesService;
 
     // How far a raw point may be from the stop it snaps to.
     private static final double ACCESS_RADIUS_M = 1500;   // origin → nearest boarding stop
@@ -112,9 +113,34 @@ public class JourneyPlannerService {
                     .collect(Collectors.joining("|"));
             uniq.putIfAbsent(sig, j);
         }
-        return ranker.rank(new ArrayList<>(uniq.values()), preference).stream()
+        List<Journey> result = ranker.rank(new ArrayList<>(uniq.values()), preference).stream()
                 .limit(props.getMaxResults())
                 .toList();
+        enrichWalkPaths(result);
+        return result;
+    }
+
+    /**
+     * Replace the straight-line fallback geometry on walk legs with real foot-routed paths.
+     * Only the final (few) results are enriched, in parallel, so the response carries a proper
+     * walking path for the map without slowing the A* search.
+     */
+    private void enrichWalkPaths(List<Journey> journeys) {
+        List<JourneyLeg> walks = journeys.stream()
+                .flatMap(j -> j.getLegs().stream())
+                .filter(l -> l.getType() == EdgeType.WALK && l.getStart() != null && l.getEnd() != null
+                        && (l.getPath() == null || l.getPath().size() < 3))
+                .toList();
+        walks.parallelStream().forEach(l -> {
+            try {
+                List<double[]> pts = placesService.walkPath(
+                        l.getStart().getLat(), l.getStart().getLon(),
+                        l.getEnd().getLat(), l.getEnd().getLon());
+                if (pts.size() >= 2) l.setPath(pts);
+            } catch (Exception e) {
+                log.warn("Walk-path enrich failed: {}", e.getMessage());
+            }
+        });
     }
 
     /** Append a walk leg from the alighting stop to the real destination point. */
@@ -179,9 +205,11 @@ public class JourneyPlannerService {
         if (journeys.isEmpty()) {
             throw new NoRouteFoundException("No journey found between these stops");
         }
-        return ranker.rank(journeys, preference).stream()
+        List<Journey> result = ranker.rank(journeys, preference).stream()
                 .limit(props.getMaxResults())
                 .toList();
+        enrichWalkPaths(result);
+        return result;
     }
 
     /** Build deduped journey candidates for one stop pair (no ranking/limit). */
