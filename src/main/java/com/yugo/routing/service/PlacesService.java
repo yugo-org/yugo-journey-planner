@@ -41,6 +41,10 @@ public class PlacesService {
     @Value("${yugo.nominatim.base-url:https://nominatim.openstreetmap.org}")
     private String nominatimBase;
 
+    // OSRM public foot-routing profile (fallback when Baato foot is unavailable).
+    @Value("${yugo.osrm.foot-base-url:https://routing.openstreetmap.de/routed-foot}")
+    private String osrmFootBase;
+
     private boolean baatoEnabled() {
         return baatoKey != null && !baatoKey.isBlank();
     }
@@ -112,6 +116,72 @@ public class PlacesService {
             }
         }
         return nominatimReverse(lat, lon);
+    }
+
+    // ── Walking path (foot routing) ───────────────────────────────────────
+    /**
+     * Foot-routed polyline as [[lat,lon],...] for a walk leg. Baato foot routing first
+     * (Valhalla-based, encoded polyline precision 6), OSRM foot profile as fallback, and a
+     * straight two-point line as the last resort so the app always has something to draw.
+     */
+    public List<double[]> walkPath(double fromLat, double fromLon, double toLat, double toLon) {
+        if (baatoEnabled()) {
+            try {
+                // Baato points are lat,lon; a foot route returns an encoded polyline in data[0].
+                JsonNode root = fetch(baatoBase + "/directions?key={k}&mode=foot&alternatives=false"
+                        + "&points={p1}&points={p2}", baatoKey,
+                        fromLat + "," + fromLon, toLat + "," + toLon);
+                if (root != null && root.has("data") && root.get("data").size() > 0) {
+                    JsonNode d = root.get("data").get(0);
+                    String enc = d.path("encoded_polyline").asText(d.path("encodedPolyline").asText(null));
+                    List<double[]> pts = enc != null ? decodePolyline(enc, 1e6) : List.of();
+                    if (pts.size() >= 2) return pts;
+                }
+            } catch (Exception e) {
+                log.warn("Baato foot routing failed, falling back to OSRM: {}", e.getMessage());
+            }
+        }
+        List<double[]> osrm = osrmFoot(fromLat, fromLon, toLat, toLon);
+        if (osrm.size() >= 2) return osrm;
+        return List.of(new double[]{fromLat, fromLon}, new double[]{toLat, toLon});
+    }
+
+    private List<double[]> osrmFoot(double fromLat, double fromLon, double toLat, double toLon) {
+        try {
+            // OSRM takes lon,lat and returns GeoJSON coordinates as [lon,lat].
+            JsonNode root = fetch(osrmFootBase + "/route/v1/foot/{a};{b}?overview=full&geometries=geojson",
+                    fromLon + "," + fromLat, toLon + "," + toLat);
+            if (root != null && root.has("routes") && root.get("routes").size() > 0) {
+                JsonNode coords = root.get("routes").get(0).path("geometry").path("coordinates");
+                List<double[]> out = new ArrayList<>();
+                if (coords.isArray()) {
+                    for (JsonNode c : coords) {
+                        out.add(new double[]{c.get(1).asDouble(), c.get(0).asDouble()}); // → [lat,lon]
+                    }
+                }
+                return out;
+            }
+        } catch (Exception e) {
+            log.warn("OSRM foot routing failed: {}", e.getMessage());
+        }
+        return List.of();
+    }
+
+    /** Decode a Google/Valhalla encoded polyline to [[lat,lon],...]. factor 1e5 (Google) or 1e6 (Valhalla). */
+    private List<double[]> decodePolyline(String encoded, double factor) {
+        List<double[]> path = new ArrayList<>();
+        int index = 0, lat = 0, lon = 0;
+        int len = encoded.length();
+        while (index < len) {
+            int result = 1, shift = 0, b;
+            do { b = encoded.charAt(index++) - 63 - 1; result += b << shift; shift += 5; } while (b >= 0x1f && index < len);
+            lat += (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
+            result = 1; shift = 0;
+            do { b = encoded.charAt(index++) - 63 - 1; result += b << shift; shift += 5; } while (b >= 0x1f && index < len);
+            lon += (result & 1) != 0 ? ~(result >> 1) : (result >> 1);
+            path.add(new double[]{lat / factor, lon / factor});
+        }
+        return path;
     }
 
     // ── OpenStreetMap Nominatim fallback ──────────────────────────────────

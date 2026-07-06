@@ -54,4 +54,16 @@ public class PlacesController {
             @Parameter(description = "Longitude", example = "85.3221") @RequestParam("lon") double lon) {
         return placesService.reverse(lat, lon);
     }
+
+    @Operation(summary = "Walking path between two points",
+            description = "Foot-routed polyline as [[lat,lon],...] for rendering a walk leg on the map. "
+                    + "Baato foot routing (key server-side), OSRM foot fallback, straight line as last resort.")
+    @GetMapping("/walk")
+    public List<double[]> walk(
+            @Parameter(description = "From latitude") @RequestParam("fromLat") double fromLat,
+            @Parameter(description = "From longitude") @RequestParam("fromLon") double fromLon,
+            @Parameter(description = "To latitude") @RequestParam("toLat") double toLat,
+            @Parameter(description = "To longitude") @RequestParam("toLon") double toLon) {
+        return placesService.walkPath(fromLat, fromLon, toLat, toLon);
+    }
 }

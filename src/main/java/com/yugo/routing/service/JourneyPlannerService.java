@@ -54,18 +54,25 @@ public class JourneyPlannerService {
                                         UUID destStopId, Double dLat, Double dLon,
                                         LocalDateTime departureTime, String userRole,
                                         com.yugo.routing.model.enums.RankPreference preference) {
-        // Origin → the nearest stop (no access walk leg)
+        // Origin → the nearest stop. Prefer a stop within ACCESS_RADIUS_M (board there directly);
+        // if none is that close, still snap to the absolute nearest stop and add an access walk leg.
+        // A stop existing in /nearest must never be un-routable here.
         UUID originStop = originStopId;
+        double originMeters = 0;
         if (originStop == null) {
             if (oLat == null || oLon == null) {
                 throw new NoRouteFoundException("Origin stop or coordinates required");
             }
             List<GraphService.NearStop> near = graphService.nearestStops(oLat, oLon, ACCESS_RADIUS_M, 1);
-            if (near.isEmpty()) throw new NoRouteFoundException("No bus stop near the origin");
+            if (near.isEmpty()) near = graphService.nearestStops(oLat, oLon, Double.MAX_VALUE, 1);
+            if (near.isEmpty()) throw new NoRouteFoundException("No bus stops available");
             originStop = near.get(0).stopId();
+            originMeters = near.get(0).meters();
         }
 
-        // Destination → several nearby stops; the last leg walks from the stop to the point
+        // Destination → several nearby stops; the last leg walks from the stop to the point.
+        // Fall back to the absolute nearest stops when none sit inside EGRESS_RADIUS_M so a far
+        // destination still routes (with a longer egress walk) instead of failing.
         List<GraphService.NearStop> destStops;
         if (destStopId != null) {
             destStops = List.of(new GraphService.NearStop(destStopId, 0));
@@ -74,15 +81,21 @@ public class JourneyPlannerService {
                 throw new NoRouteFoundException("Destination stop or coordinates required");
             }
             destStops = graphService.nearestStops(dLat, dLon, EGRESS_RADIUS_M, DEST_CANDIDATES);
-            if (destStops.isEmpty()) throw new NoRouteFoundException("No bus stop near the destination");
+            if (destStops.isEmpty()) destStops = graphService.nearestStops(dLat, dLon, Double.MAX_VALUE, DEST_CANDIDATES);
+            if (destStops.isEmpty()) throw new NoRouteFoundException("No bus stops available");
         }
 
         List<Journey> all = new ArrayList<>();
         for (GraphService.NearStop dc : destStops) {
             if (originStop.equals(dc.stopId())) continue;
             List<Journey> js = candidateJourneys(originStop, dc.stopId(), departureTime, userRole);
-            if (dLat != null && dLon != null && dc.meters() > 50) {
-                for (Journey j : js) appendEgressWalk(j, dc.stopId(), dc.meters(), dLat, dLon);
+            for (Journey j : js) {
+                if (oLat != null && oLon != null && originMeters > 50) {
+                    prependAccessWalk(j, originMeters, oLat, oLon);
+                }
+                if (dLat != null && dLon != null && dc.meters() > 50) {
+                    appendEgressWalk(j, dc.stopId(), dc.meters(), dLat, dLon);
+                }
             }
             all.addAll(js);
         }
@@ -108,18 +121,51 @@ public class JourneyPlannerService {
     private void appendEgressWalk(Journey j, UUID stopId, double meters, double dLat, double dLon) {
         int secs = (int) Math.round(meters / WALK_SPEED_MPS);
         JourneyLeg last = j.getLegs().get(j.getLegs().size() - 1);
+        StopPoint from = last.getEnd();
+        StopPoint to = new StopPoint(null, "Destination", dLat, dLon);
         j.getLegs().add(JourneyLeg.builder()
                 .type(EdgeType.WALK)
                 .boardStopId(stopId)
                 .boardStopName(last.getAlightStopName())
-                .start(last.getEnd())
-                .end(new StopPoint(null, "Destination", dLat, dLon))
+                .start(from)
+                .end(to)
+                .path(straightPath(from, to))
                 .walkMeters(meters)
                 .walkSeconds(secs)
                 .etaSeconds(secs)
                 .build());
         j.setTotalWalkMeters(j.getTotalWalkMeters() + meters);
         j.setTotalTimeSeconds(j.getTotalTimeSeconds() + secs);
+    }
+
+    /** Prepend a walk leg from the real origin point to the boarding stop (far origins). */
+    private void prependAccessWalk(Journey j, double meters, double oLat, double oLon) {
+        int secs = (int) Math.round(meters / WALK_SPEED_MPS);
+        JourneyLeg first = j.getLegs().get(0);
+        StopPoint from = new StopPoint(null, "Origin", oLat, oLon);
+        StopPoint to = first.getStart();
+        j.getLegs().add(0, JourneyLeg.builder()
+                .type(EdgeType.WALK)
+                .boardStopName("Origin")
+                .alightStopId(first.getBoardStopId())
+                .alightStopName(first.getBoardStopName())
+                .start(from)
+                .end(to)
+                .path(straightPath(from, to))
+                .walkMeters(meters)
+                .walkSeconds(secs)
+                .etaSeconds(secs)
+                .build());
+        j.setTotalWalkMeters(j.getTotalWalkMeters() + meters);
+        j.setTotalTimeSeconds(j.getTotalTimeSeconds() + secs);
+    }
+
+    /** Straight [[lat,lon],[lat,lon]] fallback geometry; the app fetches a real foot path for display. */
+    private List<double[]> straightPath(StopPoint from, StopPoint to) {
+        List<double[]> p = new ArrayList<>(2);
+        if (from != null) p.add(new double[]{from.getLat(), from.getLon()});
+        if (to != null) p.add(new double[]{to.getLat(), to.getLon()});
+        return p;
     }
 
     public List<Journey> findJourneys(UUID originStopId, UUID destStopId,
