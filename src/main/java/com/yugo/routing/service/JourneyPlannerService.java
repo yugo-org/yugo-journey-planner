@@ -1,5 +1,8 @@
 package com.yugo.routing.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.yugo.routing.client.RouteServiceClient;
 import com.yugo.routing.config.RoutingProperties;
 import com.yugo.routing.dto.response.StopPoint;
 import com.yugo.routing.exception.NoRouteFoundException;
@@ -38,6 +41,8 @@ public class JourneyPlannerService {
     private final JourneyRankerService ranker;
     private final RoutingProperties props;
     private final PlacesService placesService;
+    private final RouteServiceClient routeServiceClient;
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     // How far a raw point may be from the stop it snaps to.
     private static final double ACCESS_RADIUS_M = 1500;   // origin → nearest boarding stop
@@ -117,6 +122,7 @@ public class JourneyPlannerService {
                 .limit(props.getMaxResults())
                 .toList();
         enrichWalkPaths(result);
+        enrichRidePaths(result);
         return result;
     }
 
@@ -141,6 +147,87 @@ public class JourneyPlannerService {
                 log.warn("Walk-path enrich failed: {}", e.getMessage());
             }
         });
+    }
+
+    /**
+     * Replace the straight board→alight line on RIDE legs with the route's real road
+     * geometry, sliced between the two stops. Without this the map draws a straight
+     * line across the city instead of following the road.
+     */
+    private void enrichRidePaths(List<Journey> journeys) {
+        List<JourneyLeg> rides = journeys.stream()
+                .flatMap(j -> j.getLegs().stream())
+                .filter(l -> l.getType() == EdgeType.RIDE && l.getRouteId() != null
+                        && l.getStart() != null && l.getEnd() != null
+                        && (l.getPath() == null || l.getPath().size() < 3))
+                .toList();
+        if (rides.isEmpty()) return;
+
+        // One fetch per distinct route, shared by all legs on it.
+        Map<UUID, List<double[]>> geometryByRoute = new java.util.concurrent.ConcurrentHashMap<>();
+        rides.stream().map(JourneyLeg::getRouteId).distinct().parallel().forEach(routeId -> {
+            try {
+                var dto = routeServiceClient.getRoute(routeId);
+                List<double[]> pts = parseLineString(dto == null ? null : dto.getPath());
+                if (!pts.isEmpty()) geometryByRoute.put(routeId, pts);
+            } catch (Exception e) {
+                log.warn("Route geometry fetch failed for {}: {}", routeId, e.getMessage());
+            }
+        });
+
+        for (JourneyLeg l : rides) {
+            List<double[]> full = geometryByRoute.get(l.getRouteId());
+            if (full == null || full.size() < 2) continue;
+            List<double[]> slice = sliceBetween(full,
+                    l.getStart().getLat(), l.getStart().getLon(),
+                    l.getEnd().getLat(), l.getEnd().getLon());
+            if (slice.size() >= 2) l.setPath(slice);
+        }
+    }
+
+    /** GeoJSON LineString ({"coordinates":[[lon,lat],...]}) → [[lat,lon],...]. */
+    private static List<double[]> parseLineString(String geojson) {
+        if (geojson == null || geojson.isBlank()) return List.of();
+        try {
+            JsonNode coords = JSON.readTree(geojson).path("coordinates");
+            if (!coords.isArray()) return List.of();
+            List<double[]> pts = new ArrayList<>(coords.size());
+            for (JsonNode c : coords) {
+                if (c.isArray() && c.size() >= 2) {
+                    pts.add(new double[]{c.get(1).asDouble(), c.get(0).asDouble()});
+                }
+            }
+            return pts;
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    /** The portion of a route geometry between the points nearest to board and alight. */
+    private static List<double[]> sliceBetween(List<double[]> pts,
+                                               double fromLat, double fromLon,
+                                               double toLat, double toLon) {
+        int i = nearestIndex(pts, fromLat, fromLon);
+        int j = nearestIndex(pts, toLat, toLon);
+        if (i == j) return List.of();
+        List<double[]> slice = i < j
+                ? new ArrayList<>(pts.subList(i, j + 1))
+                : new ArrayList<>(pts.subList(j, i + 1));
+        // Travelling against the stored direction — reverse so it runs board → alight.
+        if (i > j) java.util.Collections.reverse(slice);
+        return slice;
+    }
+
+    private static int nearestIndex(List<double[]> pts, double lat, double lon) {
+        int best = 0;
+        double bestD = Double.MAX_VALUE;
+        for (int k = 0; k < pts.size(); k++) {
+            double dLat = pts.get(k)[0] - lat;
+            double dLon = pts.get(k)[1] - lon;
+            double d = dLat * dLat + dLon * dLon;   // squared degrees is enough to compare
+            if (d < bestD) { bestD = d; best = k; }
+        }
+        return best;
     }
 
     /** Append a walk leg from the alighting stop to the real destination point. */
@@ -209,6 +296,7 @@ public class JourneyPlannerService {
                 .limit(props.getMaxResults())
                 .toList();
         enrichWalkPaths(result);
+        enrichRidePaths(result);
         return result;
     }
 
