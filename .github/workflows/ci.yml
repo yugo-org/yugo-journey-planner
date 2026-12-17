@@ -40,10 +40,14 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
+      - name: Check out yugo-commons
+        uses: actions/checkout@v4
+        with:
+          repository: yugo-org/yugo-commons
+          path: yugo-commons
+
       - name: Build yugo-commons
-        working-directory: ../yugo-commons
-        run: mvn clean install -DskipTests -q
-        continue-on-error: true
+        run: mvn -f yugo-commons/pom.xml clean install -DskipTests -q
 
       - name: Build & test
         run: mvn clean verify -q
