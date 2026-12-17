@@ -1,4 +1,4 @@
-# yugo-routing
+# yugo-journey-planner
 
 Journey planner and place search for Yugo.
 
@@ -56,8 +56,8 @@ Java 21, Spring Boot 4.0, Spring Cloud (Eureka, OpenFeign), JGraphT, Caffeine, S
 ### Run
 
 ```bash
-git clone https://github.com/yugo-org/yugo-routing
-cd yugo-routing
+git clone https://github.com/yugo-org/yugo-journey-planner
+cd yugo-journey-planner
 ./mvnw spring-boot:run
 ```
 
