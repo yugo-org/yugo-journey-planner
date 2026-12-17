@@ -9,6 +9,8 @@ Journey planner and place search for Yugo.
 
 `yugo-routing` answers "how do I get from here to there by bus". It builds an in-memory graph from the stops in [yugo-route](https://github.com/yugo-org/yugo-route), finds paths with A*, estimates arrival times with help from [yugo-ml](https://github.com/yugo-org/yugo-ml) and [yugo-tracking](https://github.com/yugo-org/yugo-tracking), and ranks the options.
 
+[Yugo overview](https://github.com/yugo-org) · [Architecture](https://github.com/yugo-org#architecture) · [Run the platform](https://github.com/yugo-org/yugo-infra)
+
 ## Architecture
 
 ```mermaid
