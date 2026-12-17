@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 
 import java.util.UUID;
 
-@FeignClient(name = "yugo-auth")
+@FeignClient(name = "yugo-auth", configuration = InternalAuthFeignConfig.class)
 public interface AuthServiceClient {
 
     @GetMapping("/internal/users/{userId}/type")

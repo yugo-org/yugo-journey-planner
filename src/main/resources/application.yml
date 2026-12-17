@@ -69,3 +69,7 @@ springdoc:
   swagger-ui:
     path: /docs
     enabled: true
+
+internal:
+  api:
+    secret: ${INTERNAL_SECRET}

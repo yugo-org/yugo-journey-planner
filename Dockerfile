@@ -4,14 +4,14 @@ WORKDIR /workspace
 
 COPY yugo-commons yugo-commons
 RUN mvn -q -f yugo-commons/pom.xml -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 install
-COPY yugo-routing yugo-routing
-RUN mvn -q -f yugo-routing/pom.xml -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 package
+COPY yugo-journey-planner yugo-journey-planner
+RUN mvn -q -f yugo-journey-planner/pom.xml -DskipTests -Djava.version=21 -Dmaven.compiler.release=21 package
 
 FROM eclipse-temurin:21-jre-alpine
 
 WORKDIR /app
 
-COPY --from=build /workspace/yugo-routing/target/*.jar /app/app.jar
+COPY --from=build /workspace/yugo-journey-planner/target/*.jar /app/app.jar
 
 EXPOSE 8085
 
